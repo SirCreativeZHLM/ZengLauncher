@@ -46,6 +46,7 @@
 #include "ui_MainWindow.h"
 
 #include <QDir>
+#include <QTimer>
 #include <QFileInfo>
 #include <QUrl>
 #include <QUrlQuery>
@@ -303,6 +304,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
         connect(newsLabel, &QAbstractButton::clicked, this, &MainWindow::newsButtonClicked);
         connect(m_newsChecker.get(), &NewsChecker::newsLoaded, this, &MainWindow::updateNewsLabel);
         updateNewsLabel();
+        // Without a news feed the bar would say "Loading news..." forever. Hide it after the saved window
+        // state is restored, which would otherwise show it again.
+        if (BuildConfig.NEWS_RSS_URL.isEmpty()) {
+            ui->newsToolBar->toggleViewAction()->setVisible(false);
+            QTimer::singleShot(0, this, [this] { ui->newsToolBar->hide(); });
+        }
     }
 
     // Create the instance list widget
@@ -402,7 +409,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent), ui(new Ui::MainWi
     // auto accounts = APPLICATION->accounts();
 
     // load the news
-    {
+    if (!BuildConfig.NEWS_RSS_URL.isEmpty()) {
         m_newsChecker->reloadNews();
         updateNewsLabel();
     }
