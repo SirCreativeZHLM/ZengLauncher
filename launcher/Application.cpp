@@ -44,6 +44,7 @@
 
 #include "Application.h"
 #include "BuildConfig.h"
+#include "DesktopServices.h"
 
 #include "DataMigrationTask.h"
 #include "Json.h"
@@ -102,6 +103,9 @@
 #include <QFileInfo>
 #include <QFileOpenEvent>
 #include <QIcon>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QTimer>
 #include <QLibraryInfo>
 #include <QList>
 #include <QNetworkAccessManager>
@@ -719,6 +723,8 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
 
         // Remembered state
         m_settings->registerSetting("LastUsedGroupForNewInstance", QString());
+        // The launcher version the What's New dialog was last shown for (or skipped on a fresh install).
+        m_settings->registerSetting("LastSeenVersion", QString());
 
         m_settings->registerSetting("MenuBarInsteadOfToolBar", false);
 
@@ -1494,6 +1500,7 @@ void Application::performMainStartupAction()
         showMainWindow(false);
         qDebug() << "<> Main window shown.";
     }
+    showWhatsNewIfUpgraded();
 
     // initialize the updater
     if (updaterEnabled()) {
@@ -1780,6 +1787,50 @@ void Application::ShowGlobalSettings(class QWidget* parent, QString openPage)
         connect(&dlg, &PageDialog::applied, this, &Application::globalSettingsApplied);
         dlg.exec();
     }
+}
+
+/**
+ * Once per new major or minor version, after an upgrade, tell the user what changed.
+ * A brand-new install skips it: there is no saved window state yet and the setup wizard has just run.
+ */
+void Application::showWhatsNewIfUpgraded()
+{
+    const QString current = BuildConfig.versionString();
+    const QString seen = m_settings->get("LastSeenVersion").toString();
+    if (seen == current) {
+        return;
+    }
+    m_settings->set("LastSeenVersion", current);
+    const bool upgraded = !seen.isEmpty() || !m_settings->get("MainWindowState").toString().isEmpty();
+    const auto majorMinor = [](const QString& v) { return v.section('.', 0, 1); };
+    if (!upgraded || !m_mainWindow || majorMinor(seen) == majorMinor(current)) {
+        return;
+    }
+    QTimer::singleShot(0, m_mainWindow, [this, current] {
+#ifdef Q_OS_MACOS
+        const QString updates = tr("ZengLauncher can now update itself. Mac updates arrive with the next Mac release.");
+#else
+        const QString updates = tr("ZengLauncher now updates itself: new versions show up right here, no more downloading by hand.");
+#endif
+        QMessageBox box(m_mainWindow);
+        box.setWindowTitle(tr("What's new"));
+        box.setTextFormat(Qt::RichText);
+        box.setText(tr("<h3>Welcome to ZengLauncher %1</h3>").arg(current));
+        box.setInformativeText(tr("<ul>"
+                                  "<li>Built on Prism Launcher 12: the newest Minecraft versions, mod loaders and fixes.</li>"
+                                  "<li>%1</li>"
+                                  "<li>A new black and white look. Switch between Zeng Dark and Zeng Light in Settings.</li>"
+                                  "<li>Your instances, worlds, accounts and settings came along unchanged.</li>"
+                                  "</ul>")
+                                   .arg(updates));
+        auto* notes = box.addButton(tr("Release notes"), QMessageBox::HelpRole);
+        box.addButton(tr("Continue"), QMessageBox::AcceptRole);
+        box.exec();
+        if (box.clickedButton() == notes) {
+            DesktopServices::openUrl(QUrl(BuildConfig.UPDATER_GITHUB_REPO.isEmpty() ? BuildConfig.LAUNCHER_GIT
+                                                                                     : BuildConfig.UPDATER_GITHUB_REPO + "/releases/tag/" + current));
+        }
+    });
 }
 
 MainWindow* Application::showMainWindow(bool minimized)
