@@ -4,12 +4,55 @@ on:
   push:
     tags:
       - "*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing tag to package and release
+        required: true
+        type: string
+      platform:
+        description: "all, macOS only (adds Mac files to the tag's release), or no-macOS (Windows + Linux)"
+        required: true
+        type: choice
+        options:
+          - all
+          - macOS
+          - no-macOS
+        default: all
 
 permissions: {}
 
 jobs:
+  validate_macos_signing:
+    name: Validate macOS signing credentials
+    if: ${{ inputs.platform != 'no-macOS' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require Developer ID and notarization credentials
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          missing=0
+          for name in MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD MACOS_SIGNING_IDENTITY APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Required GitHub Actions secret is missing: $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Add a Developer ID Application certificate and Apple notarization credentials before releasing macOS builds."
+            exit 1
+          fi
+
   build_release:
     name: Build Release
+    needs: validate_macos_signing
+    if: ${{ !failure() && !cancelled() }}
     uses: ./.github/workflows/build.yml
     permissions:
       contents: read
@@ -20,9 +63,12 @@ jobs:
     with:
       build-type: Release
       environment: Release
+      skip-tests: true
+      platform: ${{ inputs.platform || 'all' }}
     secrets: inherit
 
   create_release:
+    if: ${{ !failure() && !cancelled() && inputs.platform != 'macOS' }}
     needs: build_release
     permissions:
       contents: write
@@ -34,49 +80,50 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: "true"
-          path: "FreesmLauncher-source"
+          path: "ZengLauncher-source"
       - name: Download artifacts
         uses: actions/download-artifact@v8
       - name: Grab and store version
         run: |
-          tag_name=$(echo ${{ github.ref }} | grep -oE "[^/]+$")
-          echo "VERSION=$tag_name" >> $GITHUB_ENV
+          echo "VERSION=${{ inputs.release_tag || github.ref_name }}" >> "$GITHUB_ENV"
       - name: Package artifacts properly
         run: |
-          mv ${{ github.workspace }}/FreesmLauncher-source FreesmLauncher-${{ env.VERSION }}
-          mv FreesmLauncher-Linux-Qt6-Portable*/FreesmLauncher-portable.tar.gz FreesmLauncher-Linux-Qt6-Portable-${{ env.VERSION }}.tar.gz
-          mv FreesmLauncher-Linux-aarch64-Qt6-Portable*/FreesmLauncher-portable.tar.gz FreesmLauncher-Linux-aarch64-Qt6-Portable-${{ env.VERSION }}.tar.gz
-          mv FreesmLauncher-*.AppImage/FreesmLauncher-*-x86_64.AppImage FreesmLauncher-Linux-x86_64.AppImage
-          mv FreesmLauncher-*.AppImage.zsync/FreesmLauncher-*-x86_64.AppImage.zsync FreesmLauncher-Linux-x86_64.AppImage.zsync
-          mv FreesmLauncher-*.AppImage/FreesmLauncher-*-aarch64.AppImage FreesmLauncher-Linux-aarch64.AppImage
-          mv FreesmLauncher-*.AppImage.zsync/FreesmLauncher-*-aarch64.AppImage.zsync FreesmLauncher-Linux-aarch64.AppImage.zsync
-          mv FreesmLauncher-macOS*/FreesmLauncher.zip FreesmLauncher-macOS-${{ env.VERSION }}.zip
-          mv FreesmLauncher-macOS*/FreesmLauncher.dmg FreesmLauncher-macOS-${{ env.VERSION }}.dmg
+          mv ${{ github.workspace }}/ZengLauncher-source ZengLauncher-${{ env.VERSION }}
+          mv ZengLauncher-Linux-Qt6-Portable*/ZengLauncher-portable.tar.gz ZengLauncher-Linux-Qt6-Portable-${{ env.VERSION }}.tar.gz
+          mv ZengLauncher-Linux-aarch64-Qt6-Portable*/ZengLauncher-portable.tar.gz ZengLauncher-Linux-aarch64-Qt6-Portable-${{ env.VERSION }}.tar.gz
+          mv ZengLauncher-*.AppImage/ZengLauncher-*-x86_64.AppImage ZengLauncher-Linux-x86_64.AppImage
+          mv ZengLauncher-*.AppImage.zsync/ZengLauncher-*-x86_64.AppImage.zsync ZengLauncher-Linux-x86_64.AppImage.zsync
+          mv ZengLauncher-*.AppImage/ZengLauncher-*-aarch64.AppImage ZengLauncher-Linux-aarch64.AppImage
+          mv ZengLauncher-*.AppImage.zsync/ZengLauncher-*-aarch64.AppImage.zsync ZengLauncher-Linux-aarch64.AppImage.zsync
+          if [ "${{ inputs.platform }}" != "no-macOS" ]; then
+            mv ZengLauncher-macOS*/ZengLauncher.zip ZengLauncher-macOS-${{ env.VERSION }}.zip
+            mv ZengLauncher-macOS*/ZengLauncher.dmg ZengLauncher-macOS-${{ env.VERSION }}.dmg
+          fi
 
-          tar --exclude='.git' -czf FreesmLauncher-${{ env.VERSION }}.tar.gz FreesmLauncher-${{ env.VERSION }}
+          tar --exclude='.git' -czf ZengLauncher-${{ env.VERSION }}.tar.gz ZengLauncher-${{ env.VERSION }}
 
-          for d in FreesmLauncher-Windows-MSVC*; do
+          for d in ZengLauncher-Windows-MSVC*; do
             cd "${d}" || continue
             LEGACY="$(echo -n ${d} | grep -o Legacy || true)"
             ARM64="$(echo -n ${d} | grep -o arm64 || true)"
             INST="$(echo -n ${d} | grep -o Setup || true)"
             PORT="$(echo -n ${d} | grep -o Portable || true)"
-            NAME="FreesmLauncher-Windows-MSVC"
+            NAME="ZengLauncher-Windows-MSVC"
             test -z "${LEGACY}" || NAME="${NAME}-Legacy"
             test -z "${ARM64}" || NAME="${NAME}-arm64"
             test -z "${PORT}" || NAME="${NAME}-Portable"
-            test -z "${INST}" || mv FreesmLauncher-*.exe ../${NAME}-Setup-${{ env.VERSION }}.exe
+            test -z "${INST}" || mv ZengLauncher-*.exe ../${NAME}-Setup-${{ env.VERSION }}.exe
             test -n "${INST}" || zip -r -9 "../${NAME}-${{ env.VERSION }}.zip" *
             cd ..
           done
 
-          for d in FreesmLauncher-Windows-MinGW-w64*; do
+          for d in ZengLauncher-Windows-MinGW-w64*; do
             cd "${d}" || continue
             INST="$(echo -n ${d} | grep -o Setup || true)"
             PORT="$(echo -n ${d} | grep -o Portable || true)"
-            NAME="FreesmLauncher-Windows-MinGW-w64"
+            NAME="ZengLauncher-Windows-MinGW-w64"
             test -z "${PORT}" || NAME="${NAME}-Portable"
-            test -z "${INST}" || mv FreesmLauncher-*.exe ../${NAME}-Setup-${{ env.VERSION }}.exe
+            test -z "${INST}" || mv ZengLauncher-*.exe ../${NAME}-Setup-${{ env.VERSION }}.exe
             test -n "${INST}" || zip -r -9 "../${NAME}-${{ env.VERSION }}.zip" *
             cd ..
           done
@@ -86,27 +133,59 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          tag_name: ${{ github.ref }}
-          name: Freesm Launcher ${{ env.VERSION }}
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: ZengLauncher ${{ env.VERSION }}
           draft: true
           prerelease: false
+          fail_on_unmatched_files: ${{ inputs.platform != 'no-macOS' }}
+          files: |
+            ZengLauncher-Linux-x86_64.AppImage
+            ZengLauncher-Linux-x86_64.AppImage.zsync
+            ZengLauncher-Linux-aarch64.AppImage
+            ZengLauncher-Linux-aarch64.AppImage.zsync
+            ZengLauncher-Linux-Qt6-Portable-${{ env.VERSION }}.tar.gz
+            ZengLauncher-Linux-aarch64-Qt6-Portable-${{ env.VERSION }}.tar.gz
+            ZengLauncher-Windows-MinGW-w64-${{ env.VERSION }}.zip
+            ZengLauncher-Windows-MinGW-w64-Portable-${{ env.VERSION }}.zip
+            ZengLauncher-Windows-MinGW-w64-Setup-${{ env.VERSION }}.exe
+            ZengLauncher-Windows-MSVC-arm64-${{ env.VERSION }}.zip
+            ZengLauncher-Windows-MSVC-arm64-Portable-${{ env.VERSION }}.zip
+            ZengLauncher-Windows-MSVC-arm64-Setup-${{ env.VERSION }}.exe
+            ZengLauncher-Windows-MSVC-${{ env.VERSION }}.zip
+            ZengLauncher-Windows-MSVC-Portable-${{ env.VERSION }}.zip
+            ZengLauncher-Windows-MSVC-Setup-${{ env.VERSION }}.exe
+            ZengLauncher-macOS-${{ env.VERSION }}.zip
+            ZengLauncher-macOS-${{ env.VERSION }}.dmg
+            ZengLauncher-${{ env.VERSION }}.tar.gz
+
+  create_release_macos:
+    if: ${{ !failure() && !cancelled() && inputs.platform == 'macOS' }}
+    needs: build_release
+    permissions:
+      contents: write
+    runs-on: ubuntu-slim
+    steps:
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v8
+      - name: Prepare macOS assets
+        env:
+          VERSION: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          zip_files=(ZengLauncher-macOS-*/ZengLauncher.zip)
+          dmg_files=(ZengLauncher-macOS-*.dmg/ZengLauncher.dmg)
+          test "${#zip_files[@]}" -eq 1
+          test "${#dmg_files[@]}" -eq 1
+          cp "${zip_files[0]}" "ZengLauncher-macOS-${VERSION}.zip"
+          cp "${dmg_files[0]}" "ZengLauncher-macOS-${VERSION}.dmg"
+      - name: Add macOS files to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: ZengLauncher ${{ inputs.release_tag || github.ref_name }}
           fail_on_unmatched_files: true
           files: |
-            FreesmLauncher-Linux-x86_64.AppImage
-            FreesmLauncher-Linux-x86_64.AppImage.zsync
-            FreesmLauncher-Linux-aarch64.AppImage
-            FreesmLauncher-Linux-aarch64.AppImage.zsync
-            FreesmLauncher-Linux-Qt6-Portable-${{ env.VERSION }}.tar.gz
-            FreesmLauncher-Linux-aarch64-Qt6-Portable-${{ env.VERSION }}.tar.gz
-            FreesmLauncher-Windows-MinGW-w64-${{ env.VERSION }}.zip
-            FreesmLauncher-Windows-MinGW-w64-Portable-${{ env.VERSION }}.zip
-            FreesmLauncher-Windows-MinGW-w64-Setup-${{ env.VERSION }}.exe
-            FreesmLauncher-Windows-MSVC-arm64-${{ env.VERSION }}.zip
-            FreesmLauncher-Windows-MSVC-arm64-Portable-${{ env.VERSION }}.zip
-            FreesmLauncher-Windows-MSVC-arm64-Setup-${{ env.VERSION }}.exe
-            FreesmLauncher-Windows-MSVC-${{ env.VERSION }}.zip
-            FreesmLauncher-Windows-MSVC-Portable-${{ env.VERSION }}.zip
-            FreesmLauncher-Windows-MSVC-Setup-${{ env.VERSION }}.exe
-            FreesmLauncher-macOS-${{ env.VERSION }}.zip
-            FreesmLauncher-macOS-${{ env.VERSION }}.dmg
-            FreesmLauncher-${{ env.VERSION }}.tar.gz
+            ZengLauncher-macOS-${{ inputs.release_tag || github.ref_name }}.zip
+            ZengLauncher-macOS-${{ inputs.release_tag || github.ref_name }}.dmg
