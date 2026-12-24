@@ -197,7 +197,7 @@ set(Launcher_VERSION_NAME4_COMMA "${Launcher_VERSION_MAJOR},${Launcher_VERSION_M
 set(Launcher_BUILD_PLATFORM "unknown" CACHE STRING "A short string identifying the platform that this build was built for. Only used to display in the about dialog.")
 
 # Github repo URL with releases for updater
-set(Launcher_UPDATER_GITHUB_REPO "" CACHE STRING "Base GitHub URL for the updater; set when ZengLauncher releases are published.")
+set(Launcher_UPDATER_GITHUB_REPO "https://github.com/SirCreativeZHLM/ZengLauncher" CACHE STRING "Base GitHub URL for the updater. Release tags must be plain versions (3.0.1, not 3.0.1-zeng.1): a suffix counts as a pre-release and is never offered.")
 
 # Name to help updater identify valid artifacts
 set(Launcher_BUILD_ARTIFACT "" CACHE STRING "Artifact name to help the updater identify valid artifacts.")
