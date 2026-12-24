@@ -905,6 +905,20 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
 
         // Window state and geometry
         m_settings->registerSetting("MainWindowState", "");
+        // Upgrading from before 3.0 with a Java picked by hand left automatic Java off, so newer Minecraft versions
+        // (26.x needs Java 25) failed with "not compatible with Java version 17". Turn it on once for those users;
+        // if they switch it off again afterwards, it stays off.
+        m_settings->registerSetting("AutomaticJavaUpgradeDone", false);
+        if (!m_settings->get("AutomaticJavaUpgradeDone").toBool()) {
+            const bool existingInstall = !m_settings->get("MainWindowState").toString().isEmpty();
+            const bool before30 = m_settings->get("LastSeenVersion").toString().section('.', 0, 0).toInt() < 3;
+            if (existingInstall && before30 && !m_settings->get("AutomaticJavaSwitch").toBool()) {
+                qDebug() << "Turning on automatic Java switching and download for an install upgraded from before 3.0";
+                m_settings->set("AutomaticJavaSwitch", true);
+                m_settings->set("AutomaticJavaDownload", true);
+            }
+            m_settings->set("AutomaticJavaUpgradeDone", true);
+        }
         m_settings->registerSetting("MainWindowGeometry", "");
 
         m_settings->registerSetting("ConsoleWindowState", "");
@@ -1820,6 +1834,7 @@ void Application::showWhatsNewIfUpgraded()
                                   "<li>Built on Prism Launcher 12: the newest Minecraft versions, mod loaders and fixes.</li>"
                                   "<li>%1</li>"
                                   "<li>A new black and white look. Switch between Zeng Dark and Zeng Light in Settings.</li>"
+                                  "<li>The right Java for each Minecraft version is now picked, and downloaded if needed, for you.</li>"
                                   "<li>Your instances, worlds, accounts and settings came along unchanged.</li>"
                                   "</ul>")
                                    .arg(updates));
